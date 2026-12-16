@@ -418,5 +418,3 @@ The project was built with Claude Code:
 - `.claude/settings.json` holds the permissions.
 - `.claude/skills/` contains the project skills (`nest-feature-module`, `typeorm-migration`).
 - `.mcp.json` registers a PostgreSQL MCP server ([Postgres MCP Pro](https://github.com/crystaldba/postgres-mcp)) so Claude can inspect the dev database: schema, data, `EXPLAIN` plans, index advice. It runs in Docker in `--access-mode=restricted` (read-only transactions), and connects to the compose `postgres` on `localhost:5432` with the `DB_*` variables from the shell, falling back to the dev defaults (`pizza`/`pizza`/`pizza`). Start the database first (`docker compose up -d postgres`); Claude Code asks once to approve the server. Point it only at a dev database: query results go to the model.
-
-The workflow followed the superpowers skills: brainstorming → design → plan → TDD execution → code review → fixes.

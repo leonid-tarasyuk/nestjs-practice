@@ -60,5 +60,3 @@ This is a modular monolith in `src/modules/<feature>`. Each module is layered **
 
 - `.claude/skills/nest-feature-module`: the checklist for adding a new feature module in this project's style.
 - `.claude/skills/typeorm-migration`: how to generate, review, run and revert migrations.
-
-The superpowers plugin skills used during development are `brainstorming`, `writing-plans`, `executing-plans`, `test-driven-development` and `verification-before-completion`.

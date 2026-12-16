@@ -7,4 +7,3 @@ uploads/*
 .env.local
 *.log
 *.tsbuildinfo
-.superpowers/
