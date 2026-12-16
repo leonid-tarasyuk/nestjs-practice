@@ -4,7 +4,7 @@ Context and rules for Claude when working on this repository.
 
 ## Project
 
-A backend for a pizza delivery service, built as an internship task. The requirements are in `TASK.md`, sections 1–17. The AWS and RabbitMQ sections are **out of scope**. The design decisions are recorded in `README.md` ("Design notes"); keep them up to date when a decision changes.
+A backend for a pizza delivery service, built as an internship task. AWS and RabbitMQ integration are **out of scope**. The design decisions are recorded in `README.md` ("Design notes"); keep them up to date when a decision changes.
 
 **Stack:** NestJS 12, TypeScript 6 (strict, `module: nodenext`), PostgreSQL 16, TypeORM 1.x, passport-jwt, class-validator, nestjs-pino, nodemailer, Vitest + unplugin-swc, Docker Compose (postgres, mailpit, app).
 

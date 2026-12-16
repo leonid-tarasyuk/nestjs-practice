@@ -1,6 +1,6 @@
 # Pizza Delivery API
 
-A backend for a pizza delivery service, built with **NestJS + PostgreSQL + TypeORM**. Requirements are in [`TASK.md`](TASK.md) (sections 1–17); the AWS and RabbitMQ sections are out of scope. The design decisions are summarised under [Design notes](#architecture) below.
+A backend for a pizza delivery service, built with **NestJS + PostgreSQL + TypeORM**. AWS and RabbitMQ integration are out of scope. The design decisions are summarised under [Design notes](#architecture) below.
 
 ## Features
 
@@ -295,4 +295,4 @@ The project was built with Claude Code:
 - `.claude/skills/` contains the project skills (`nest-feature-module`, `typeorm-migration`).
 - `.mcp.json` registers a PostgreSQL MCP server ([Postgres MCP Pro](https://github.com/crystaldba/postgres-mcp)) so Claude can inspect the dev database: schema, data, `EXPLAIN` plans, index advice. It runs in Docker in `--access-mode=restricted` (read-only transactions), and connects to the compose `postgres` on `localhost:5432` with the `DB_*` variables from the shell, falling back to the dev defaults (`pizza`/`pizza`/`pizza`). Start the database first (`docker compose up -d postgres`); Claude Code asks once to approve the server. Point it only at a dev database: query results go to the model.
 
-The workflow followed the superpowers skills: brainstorming → design → plan → TDD execution → code review (`claude-code-review-prompt.md`, result in `CODE_REVIEW_REPORT.md`) → fixes.
+The workflow followed the superpowers skills: brainstorming → design → plan → TDD execution → code review → fixes.
