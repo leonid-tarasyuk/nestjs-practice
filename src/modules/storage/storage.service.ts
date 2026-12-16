@@ -1,10 +1,10 @@
 /**
  * Abstraction over the file storage backend.
- * Business code depends on this class only, so the local implementation
- * can be swapped (e.g. for S3) without touching services.
+ * Business code depends on this class only, so the implementation
+ * can be swapped without touching services (bound to S3StorageService).
  */
 export abstract class StorageService {
-  /** Stores a file and returns its key (path relative to the storage root). */
+  /** Stores a file and returns its key (e.g. `pizzas/<uuid>.png`). */
   abstract save(folder: string, originalName: string, content: Buffer): Promise<string>;
 
   /**

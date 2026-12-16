@@ -2,6 +2,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { describe, expect, it } from 'vitest';
 import { PaginationQueryDto } from '../src/common/pagination/pagination-query.dto';
+import { RefreshTokenDto } from '../src/modules/auth/dto/refresh-token.dto';
 import { RegisterDto } from '../src/modules/auth/dto/register.dto';
 import { ChangePasswordDto } from '../src/modules/users/dto/change-password.dto';
 import { AddCartItemDto } from '../src/modules/cart/dto/add-cart-item.dto';
@@ -124,5 +125,23 @@ describe('password length in bytes', () => {
     expect(
       await errorFields(ChangePasswordDto, { currentPassword: 'x', newPassword: 'ж'.repeat(37) }),
     ).toEqual(['newPassword']);
+  });
+});
+
+describe('RefreshTokenDto', () => {
+  // Real Cognito refresh tokens are encrypted JWE (five dot-separated parts), not a JWS.
+  it('accepts an opaque Cognito refresh token', async () => {
+    const jwe = [
+      'eyJjdHkiOiJKV1QiLCJlbmMiOiJBMjU2R0NNIn0',
+      'a'.repeat(342),
+      'iv',
+      'c'.repeat(1500),
+      'tag',
+    ];
+    expect(await errorFields(RefreshTokenDto, { refreshToken: jwe.join('.') })).toEqual([]);
+  });
+
+  it.each(['', 'x'.repeat(8193)])('rejects an empty or oversized token', async (refreshToken) => {
+    expect(await errorFields(RefreshTokenDto, { refreshToken })).toEqual(['refreshToken']);
   });
 });

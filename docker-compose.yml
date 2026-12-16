@@ -24,6 +24,43 @@ services:
       - '127.0.0.1:8025:8025' # web UI
       - '127.0.0.1:1025:1025' # SMTP
 
+  # Local S3 (in-memory: uploaded images are lost when the container restarts).
+  moto:
+    image: motoserver/moto:latest
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:5000:5000'
+
+  # One-shot: creates the bucket in moto.
+  aws-init:
+    image: amazon/aws-cli:latest
+    entrypoint: ['sh', '/aws-init.sh']
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: ${AWS_REGION:-eu-central-1}
+      AWS_S3_MEDIA_BUCKET: ${AWS_S3_MEDIA_BUCKET:-pizza-media}
+      S3_ENDPOINT: http://moto:5000
+    volumes:
+      - ./docker/aws-init.sh:/aws-init.sh:ro
+    depends_on:
+      - moto
+
+  # Local Cognito. The pool (local_pizza) and the app client (pizzaclientlocal) come from
+  # docker/cognito-local, copied into the volume on first start; users persist in the volume.
+  cognito-local:
+    image: jagregory/cognito-local:latest
+    restart: unless-stopped
+    entrypoint:
+      - sh
+      - -c
+      - '[ -f /app/.cognito/db/clients.json ] || cp -R /seed/. /app/.cognito/; exec node /app/start.js'
+    ports:
+      - '127.0.0.1:9229:9229'
+    volumes:
+      - cognito-data:/app/.cognito
+      - ./docker/cognito-local:/seed:ro
+
   app:
     build: .
     restart: unless-stopped
@@ -34,11 +71,22 @@ services:
       DB_PORT: 5432
       MAIL_HOST: mailpit
       MAIL_PORT: 1025
-      UPLOAD_DIR: /app/uploads
+      # The compose stack always uses the local emulators, whatever .env says about AWS.
+      AWS_REGION: ${AWS_REGION:-eu-central-1}
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_S3_MEDIA_BUCKET: ${AWS_S3_MEDIA_BUCKET:-pizza-media}
+      AWS_S3_ENDPOINT: http://moto:5000
+      AWS_S3_FORCE_PATH_STYLE: 'true'
+      # Resolved by the browser, so localhost, not the service name.
+      AWS_S3_PUBLIC_URL: http://localhost:5000/${AWS_S3_MEDIA_BUCKET:-pizza-media}
+      AWS_COGNITO_USER_POOL_ID: local_pizza
+      AWS_COGNITO_CLIENT_ID: pizzaclientlocal
+      # Reached by service name; tokens still carry the issuer cognito-local is configured with.
+      AWS_COGNITO_ENDPOINT: http://cognito-local:9229
+      AWS_COGNITO_ISSUER: http://localhost:9229/local_pizza
     ports:
       - '${PORT:-3000}:3000'
-    volumes:
-      - uploads:/app/uploads
     healthcheck:
       test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/api/health || exit 1']
       interval: 10s
@@ -50,7 +98,11 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+      aws-init:
+        condition: service_completed_successfully
+      cognito-local:
+        condition: service_started
 
 volumes:
   pgdata:
-  uploads:
+  cognito-data:

@@ -3,7 +3,7 @@ import type { ThrottlerModuleOptions } from '@nestjs/throttler';
 
 /** General limit: requests per minute per signed-in user, or per IP for anonymous requests. */
 export const DEFAULT_RATE_LIMIT = 100;
-/** Login / registration attempts per minute per IP + email. */
+/** Login / registration attempts per minute per IP + email; password changes per user. */
 export const AUTH_RATE_LIMIT = 10;
 /** Rejected (missing, invalid, expired, revoked) tokens per minute per IP. */
 export const INVALID_TOKEN_RATE_LIMIT = 100;
@@ -13,7 +13,7 @@ export const MINUTE_MS = 60_000;
 export const CREDENTIALS_THROTTLER = 'credentials';
 const CREDENTIALS_THROTTLE_KEY = 'throttle:credentials';
 
-/** Marks a route that takes an email + password: it gets the strict per-email limit. */
+/** Marks a route that checks a password: it gets the strict credentials limit. */
 export const CredentialsThrottle = () => SetMetadata(CREDENTIALS_THROTTLE_KEY, true);
 
 interface ThrottledRequest {
@@ -34,10 +34,14 @@ export function defaultTracker(req: ThrottledRequest): string {
  * Login / registration: IP + email, so guessing one account's password is limited, but an
  * attacker sharing an IP with others cannot lock every user out. The general per-IP limit
  * still caps how many different emails one client can try.
+ * Password change: per user (the body has no email), so a stolen access token cannot be used
+ * to guess the current password at the general rate.
  */
 export function credentialsTracker(req: ThrottledRequest): string {
   const email = req.body?.email ?? req.body?.username; // "username" in the OAuth2 form
-  if (typeof email !== 'string' || !email.trim()) return `ip:${req.ip}`;
+  if (typeof email !== 'string' || !email.trim()) {
+    return req.user?.id ? `user:${req.user.id}` : `ip:${req.ip}`;
+  }
   return `ip:${req.ip}|email:${email.trim().toLowerCase()}`;
 }
 

@@ -1,0 +1,23 @@
+{
+  "Clients": {
+    "pizzaclientlocal": {
+      "ClientId": "pizzaclientlocal",
+      "ClientName": "pizza-api",
+      "CreationDate": "2026-12-16T00:00:00.000Z",
+      "LastModifiedDate": "2026-12-16T00:00:00.000Z",
+      "ExplicitAuthFlows": [
+        "ALLOW_USER_PASSWORD_AUTH",
+        "ALLOW_REFRESH_TOKEN_AUTH"
+      ],
+      "AccessTokenValidity": 15,
+      "IdTokenValidity": 15,
+      "RefreshTokenValidity": 7,
+      "TokenValidityUnits": {
+        "AccessToken": "minutes",
+        "IdToken": "minutes",
+        "RefreshToken": "days"
+      },
+      "UserPoolId": "local_pizza"
+    }
+  }
+}

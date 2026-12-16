@@ -25,6 +25,13 @@ describe('credentialsTracker', () => {
     );
   });
 
+  // PATCH /users/me/password: no email in the body, the caller is known from the token.
+  it('tracks a signed-in user without an email in the body by user id', () => {
+    expect(
+      credentialsTracker({ ip: '1.2.3.4', user: { id: 'u1' }, body: { currentPassword: 'x' } }),
+    ).toBe('user:u1');
+  });
+
   it.each([undefined, {}, { email: 42 }, { email: '   ' }])(
     'falls back to the IP without a usable email (body %j)',
     (body) => {

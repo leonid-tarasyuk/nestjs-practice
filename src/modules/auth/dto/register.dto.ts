@@ -9,7 +9,7 @@ export class RegisterDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
   email: string;
 
-  /** 8-72 characters, at most 72 bytes in UTF-8 (the bcrypt limit). @example "Passw0rd!" */
+  /** 8-72 characters, at most 72 bytes in UTF-8. @example "Passw0rd!" */
   @IsString()
   @MinLength(8)
   @MaxLength(BCRYPT_MAX_BYTES)

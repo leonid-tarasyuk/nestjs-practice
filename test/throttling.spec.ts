@@ -19,6 +19,7 @@ import {
   parseTrustProxy,
   throttlerOptions,
 } from '../src/common/throttling/throttling';
+import { UsersController } from '../src/modules/users/users.controller';
 
 @Controller()
 class FakeController {
@@ -26,6 +27,13 @@ class FakeController {
   @HttpCode(200)
   @CredentialsThrottle()
   login() {
+    return { ok: true };
+  }
+
+  @Post('password')
+  @HttpCode(200)
+  @CredentialsThrottle()
+  password() {
     return { ok: true };
   }
 
@@ -97,5 +105,27 @@ describe('rate limiting with a shared client IP', () => {
     for (let i = 0; i < DEFAULT_RATE_LIMIT; i++) expect(await me('u1')).toBe(200);
     expect(await me('u1')).toBe(429);
     expect(await me('u2')).toBe(200);
+  });
+
+  // A stolen access token must not allow guessing the current password at the general rate,
+  // and on AWS failed attempts can lock the owner out of Cognito.
+  it('limits password changes per user to the credentials rate', async () => {
+    const change = (user: string) =>
+      fetch(`${base}/password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-user': user },
+        body: JSON.stringify({ currentPassword: 'guess', newPassword: 'Passw0rd!' }),
+      }).then((res) => res.status);
+    for (let i = 0; i < AUTH_RATE_LIMIT; i++) expect(await change('pw-u1')).toBe(200);
+    expect(await change('pw-u1')).toBe(429);
+    expect(await change('pw-u2')).toBe(200);
+  });
+});
+
+describe('credentials throttling on real routes', () => {
+  it('applies to PATCH /users/me/password', () => {
+    expect(
+      Reflect.getMetadata('throttle:credentials', UsersController.prototype.changePassword),
+    ).toBe(true);
   });
 });

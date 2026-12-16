@@ -27,7 +27,8 @@ import { RegisterDto } from './dto/register.dto';
   type: ErrorResponseDto,
   description:
     'Too many requests. Register, login and token: at most 10 per minute per IP and email; ' +
-    'every route: 100 per minute per IP (anonymous) or per user.',
+    'every route: 100 per minute per IP (anonymous) or per user. Login also answers 429 ' +
+    'within the second of a logout: try again a second later.',
 })
 @Controller('auth')
 export class AuthController {

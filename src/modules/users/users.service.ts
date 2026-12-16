@@ -1,11 +1,17 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import * as bcrypt from 'bcryptjs';
 import { DataSource, Repository } from 'typeorm';
 import { Role } from '../../common/enums/role.enum';
 import { paginate, Paginated } from '../../common/pagination/paginated';
 import { PaginationQueryDto } from '../../common/pagination/pagination-query.dto';
 import { CartItem } from '../cart/entities/cart-item.entity';
+import { CognitoService } from '../cognito/cognito.service';
 import { NotificationService } from '../notifications/notification.service';
 import { Order } from '../orders/entities/order.entity';
 import { OrdersService } from '../orders/orders.service';
@@ -14,11 +20,9 @@ import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UsersQueryDto } from './dto/users-query.dto';
 import { User } from './entities/user.entity';
 
-export const PASSWORD_SALT_ROUNDS = 10;
-
 export interface CreateUserData {
   email: string;
-  passwordHash: string;
+  cognitoSub: string;
   firstName: string;
   lastName: string;
   role?: Role;
@@ -33,10 +37,20 @@ export class UsersService {
     private readonly dataSource: DataSource,
     private readonly notifications: NotificationService,
     private readonly ordersService: OrdersService,
+    private readonly cognito: CognitoService,
   ) {}
 
   findByEmail(email: string): Promise<User | null> {
     return this.users.findOne({ where: { email: email.toLowerCase() } });
+  }
+
+  findByCognitoSub(sub: string): Promise<User | null> {
+    return this.users.findOne({ where: { cognitoSub: sub } });
+  }
+
+  /** The active user whose current session holds this refresh token (SHA-256 hash). */
+  findByRefreshTokenHash(hash: string): Promise<User | null> {
+    return this.users.findOne({ where: { refreshTokenHash: hash } });
   }
 
   findById(id: string): Promise<User | null> {
@@ -67,23 +81,18 @@ export class UsersService {
     await this.users.update({ id: userId }, { refreshTokenHash: hash });
   }
 
-  /**
-   * Compare-and-set: replaces the refresh token hash only if `oldHash` is still stored.
-   * Returns false if a concurrent refresh (or logout) got there first.
-   */
-  async rotateRefreshTokenHash(userId: string, oldHash: string, newHash: string): Promise<boolean> {
-    const result = await this.users.update(
-      { id: userId, refreshTokenHash: oldHash },
-      { refreshTokenHash: newHash },
-    );
-    return result.affected === 1;
+  async setCognitoSub(userId: string, sub: string): Promise<void> {
+    await this.users.update({ id: userId }, { cognitoSub: sub });
   }
 
-  /** Logs the user out everywhere: clears the refresh token and invalidates access tokens. */
+  /**
+   * Logs the user out everywhere: the refresh token stops working and access tokens signed in
+   * up to now are rejected (see isSessionRevoked).
+   */
   async revokeSessions(userId: string): Promise<void> {
     await this.users.update(
       { id: userId },
-      { refreshTokenHash: null, tokenVersion: () => '"token_version" + 1' },
+      { refreshTokenHash: null, sessionsRevokedAt: new Date() },
     );
   }
 
@@ -118,29 +127,28 @@ export class UsersService {
     return saved;
   }
 
+  /** Changes the password in Cognito and logs the user out everywhere. */
   async changePassword(id: string, dto: ChangePasswordDto): Promise<void> {
     const user = await this.getById(id);
-    const matches = await bcrypt.compare(dto.currentPassword, user.passwordHash);
     // 400, not 401: clients treat 401 as an expired session and log the user out.
-    if (!matches) throw new BadRequestException('Current password is incorrect');
+    if (!(await this.cognito.checkPassword(user.email, dto.currentPassword))) {
+      throw new BadRequestException('Current password is incorrect');
+    }
     if (dto.currentPassword === dto.newPassword) {
       throw new BadRequestException('New password must differ from the current one');
     }
 
-    // One UPDATE with an SQL increment: revokes every session (refresh token and all access
-    // tokens) without losing a concurrent logout's increment.
-    await this.users.update(
-      { id },
-      {
-        passwordHash: await bcrypt.hash(dto.newPassword, PASSWORD_SALT_ROUNDS),
-        refreshTokenHash: null,
-        tokenVersion: () => '"token_version" + 1',
-      },
-    );
+    await this.cognito.setPassword(user.email, dto.newPassword);
+    await this.revokeSessions(id);
     this.logger.log(`User ${id} changed password`);
   }
 
-  /** Soft-deletes the account; orders stay for history and analytics. */
+  /**
+   * Soft-deletes the account and deletes it from Cognito in one transaction; orders stay for
+   * history and analytics. Cognito goes last: if it fails, every DB change is rolled back.
+   * Known limit: if COMMIT itself fails after that, the DB account stays without its Cognito
+   * user (it can no longer log in). See README, Design notes.
+   */
   async remove(id: string): Promise<void> {
     const user = await this.getById(id);
 
@@ -148,6 +156,16 @@ export class UsersService {
       await manager.delete(CartItem, { userId: id });
       await manager.update(User, { id }, { refreshTokenHash: null });
       await manager.softDelete(User, { id });
+      try {
+        await this.cognito.deleteUser(user.email);
+      } catch (err) {
+        this.logger.error(
+          `Cognito user of ${id} could not be deleted, rolling back: ${(err as Error).message}`,
+        );
+        throw new InternalServerErrorException(
+          'Account could not be deleted; all changes have been rolled back',
+        );
+      }
     });
 
     this.logger.log(`User ${id} deleted their account`);

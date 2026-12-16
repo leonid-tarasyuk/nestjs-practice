@@ -21,8 +21,8 @@ async function bootstrap() {
   const trustProxy = parseTrustProxy(config.get<string>('TRUST_PROXY', ''));
   if (trustProxy !== undefined) app.set('trust proxy', trustProxy);
 
-  // Security headers. Pizza images under /uploads may be embedded by a frontend on another origin.
-  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  // Security headers. (Pizza images are served by S3/CloudFront, not by this app.)
+  app.use(helmet());
 
   const corsOrigins = config
     .get<string>('CORS_ORIGINS', '')
@@ -39,7 +39,8 @@ async function bootstrap() {
       .setDescription(
         'REST API of the pizza delivery service. Press "Authorize" and either log in with ' +
           'email + password ("password" scheme) or paste an access token from POST /auth/login ' +
-          '("bearer" scheme). Errors share the ErrorResponseDto shape.',
+          '("bearer" scheme). Tokens are issued by AWS Cognito (locally: cognito-local). ' +
+          'Errors share the ErrorResponseDto shape.',
       )
       .setVersion('1.0')
       // Relative URL: "Try it out" works on any host and port the API is published on.

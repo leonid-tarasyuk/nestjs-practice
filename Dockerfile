@@ -15,7 +15,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY docker/entrypoint.sh ./entrypoint.sh
-RUN chmod +x entrypoint.sh && mkdir -p uploads && chown -R node:node /app
+RUN chmod +x entrypoint.sh && chown -R node:node /app
 USER node
 EXPOSE 3000
 ENTRYPOINT ["./entrypoint.sh"]

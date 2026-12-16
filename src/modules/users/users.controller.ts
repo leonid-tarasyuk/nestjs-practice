@@ -13,6 +13,7 @@ import {
 import {
   ApiBadRequestResponse,
   ApiForbiddenResponse,
+  ApiInternalServerErrorResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -33,6 +34,7 @@ import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UsersQueryDto } from './dto/users-query.dto';
 import { User } from './entities/user.entity';
 import { UsersService } from './users.service';
+import { CredentialsThrottle } from '../../common/throttling/throttling';
 
 @ApiTags('Users')
 @ApiAuth()
@@ -58,6 +60,8 @@ export class UsersController {
 
   @Patch('me/password')
   @HttpCode(HttpStatus.NO_CONTENT)
+  // Brute-force protection for the current password: 10/min per user (see common/throttling).
+  @CredentialsThrottle()
   @ApiOperation({
     summary: 'Change own password',
     description:
@@ -76,8 +80,15 @@ export class UsersController {
 
   @Delete('me')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete own account' })
+  @ApiOperation({
+    summary: 'Delete own account',
+    description: 'Soft-deletes the account (orders are kept) and deletes the Cognito user.',
+  })
   @ApiNoContentResponse()
+  @ApiInternalServerErrorResponse({
+    type: ErrorResponseDto,
+    description: 'The identity provider failed; all changes have been rolled back',
+  })
   deleteMe(@CurrentUser('id') userId: string) {
     return this.usersService.remove(userId);
   }

@@ -1,18 +1,10 @@
 import * as Joi from 'joi';
 
-/** Values from .env.example: fine for local runs, refused when NODE_ENV=production. */
-const PLACEHOLDER_SECRET = /^change-me/;
+/** The .env.example admin password: fine for local runs, refused when NODE_ENV=production. */
 const EXAMPLE_ADMIN_PASSWORD = 'Admin123!';
 
-const productionSecret = Joi.string()
-  .min(16)
-  .required()
-  .when('NODE_ENV', {
-    is: 'production',
-    then: Joi.string().pattern(PLACEHOLDER_SECRET, { invert: true }).messages({
-      'string.pattern.invert.base': '{{#label}} still has the .env.example placeholder value',
-    }),
-  });
+/** Local emulator setting; empty when talking to real AWS. */
+const optionalUrl = Joi.string().uri().allow('').default('');
 
 export const envValidationSchema = Joi.object({
   NODE_ENV: Joi.string().valid('development', 'production', 'test').default('development'),
@@ -29,12 +21,28 @@ export const envValidationSchema = Joi.object({
   DB_PASSWORD: Joi.string().required(),
   DB_NAME: Joi.string().required(),
 
-  JWT_ACCESS_SECRET: productionSecret,
-  JWT_ACCESS_TTL: Joi.string().default('15m'),
-  JWT_REFRESH_SECRET: productionSecret,
-  JWT_REFRESH_TTL: Joi.string().default('7d'),
+  // AWS. AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are read by the SDK itself (unset in AWS,
+  // where the IAM role is used), so they are not validated here.
+  AWS_REGION: Joi.string().required(),
 
-  UPLOAD_DIR: Joi.string().default('./uploads'),
+  AWS_S3_MEDIA_BUCKET: Joi.string().required(),
+  /** Local emulator (moto) only; empty = real S3. */
+  AWS_S3_ENDPOINT: optionalUrl,
+  /** Path-style URLs, needed by emulators. */
+  AWS_S3_FORCE_PATH_STYLE: Joi.boolean().default(false),
+  /** Public base URL of the bucket (or CloudFront); imageUrl = this + '/' + key. */
+  AWS_S3_PUBLIC_URL: Joi.string().uri().required(),
+
+  AWS_COGNITO_USER_POOL_ID: Joi.string().required(),
+  AWS_COGNITO_CLIENT_ID: Joi.string().required(),
+  /** Local emulator (cognito-local) only; empty = real Cognito. */
+  AWS_COGNITO_ENDPOINT: optionalUrl,
+  /**
+   * Override of the expected token issuer. Empty = <endpoint>/<poolId> when an endpoint is set,
+   * else the AWS issuer. Needed in docker compose, where the app reaches the emulator under
+   * another host name than the one it writes into tokens.
+   */
+  AWS_COGNITO_ISSUER: optionalUrl,
 
   MAIL_HOST: Joi.string().required(),
   MAIL_PORT: Joi.number().default(1025),

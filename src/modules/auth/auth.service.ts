@@ -1,31 +1,38 @@
-import { ConflictException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
-import * as bcrypt from 'bcryptjs';
-import { createHash, randomUUID } from 'node:crypto';
+import {
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { CognitoTokenVerifier } from '../cognito/cognito-token-verifier';
+import { CognitoService, CognitoTokens } from '../cognito/cognito.service';
 import { NotificationService } from '../notifications/notification.service';
 import { User } from '../users/entities/user.entity';
-import { PASSWORD_SALT_ROUNDS, UsersService } from '../users/users.service';
+import { UsersService } from '../users/users.service';
 import { AuthResponseDto, TokensDto } from './dto/auth-response.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
-import { JwtPayload } from './strategies/jwt.strategy';
+import { isSessionRevoked } from './session-revocation';
 
-// bcrypt only uses the first 72 bytes, so long JWTs are hashed with SHA-256 instead.
+/** Refresh tokens are stored hashed: the DB never holds a usable token. */
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
-// Compared against when the email is unknown, so a login takes the same time either way
-// and the response time does not reveal whether an account exists.
-const DUMMY_PASSWORD_HASH = bcrypt.hashSync(randomUUID(), PASSWORD_SALT_ROUNDS);
-
+/**
+ * Authentication through AWS Cognito. Passwords and token signing live in the user pool;
+ * this service keeps the app's side: the users row (linked by the Cognito sub), roles,
+ * the refresh token of the current session and session revocation (see isSessionRevoked).
+ */
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
   constructor(
     private readonly usersService: UsersService,
-    private readonly jwt: JwtService,
-    private readonly config: ConfigService,
+    private readonly cognito: CognitoService,
+    private readonly verifier: CognitoTokenVerifier,
     private readonly notifications: NotificationService,
   ) {}
 
@@ -34,56 +41,66 @@ export class AuthService {
       throw new ConflictException('An account with this email already exists');
     }
 
-    const user = await this.usersService.create({
-      email: dto.email,
-      passwordHash: await bcrypt.hash(dto.password, PASSWORD_SALT_ROUNDS),
-      firstName: dto.firstName,
-      lastName: dto.lastName,
-    });
+    const sub = await this.cognito.signUp(dto.email, dto.password, dto.firstName, dto.lastName);
+    let user: User;
+    try {
+      user = await this.usersService.create({
+        email: dto.email,
+        cognitoSub: sub,
+        firstName: dto.firstName,
+        lastName: dto.lastName,
+      });
+    } catch (err) {
+      // Do not leave a Cognito account without a users row behind.
+      try {
+        await this.cognito.deleteUser(dto.email);
+      } catch (cleanupErr) {
+        this.logger.error(
+          `Registration failed in the DB, and Cognito user ${sub} could not be deleted: ` +
+            `${(cleanupErr as Error).message}. Delete it from the user pool manually.`,
+        );
+      }
+      throw err;
+    }
+
     this.logger.log(`User registered: ${user.id}`);
     this.notifications.notify({
       type: 'user.registered',
       to: user.email,
       firstName: user.firstName,
     });
-
-    return { ...(await this.issueTokens(user)), user };
+    return this.login({ email: dto.email, password: dto.password });
   }
 
   async login(dto: LoginDto): Promise<AuthResponseDto> {
-    const user = await this.usersService.findByEmail(dto.email);
-    const valid = await bcrypt.compare(dto.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
-    if (!user || !valid) throw new UnauthorizedException('Invalid email or password');
+    const tokens = await this.cognito.login(dto.email, dto.password);
+    const session = await this.checkSession(tokens);
 
-    this.logger.log(`User logged in: ${user.id}`);
-    return { ...(await this.issueTokens(user)), user };
+    // A sign-in in the same second as a logout counts as revoked (auth_time has second
+    // precision), so this session would be rejected for its whole life: the client retries.
+    if (session.revoked) {
+      throw new HttpException(
+        'Signed out less than a second ago; try again in a second',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    await this.usersService.setRefreshTokenHash(session.user.id, hashToken(tokens.refreshToken));
+    this.logger.log(`User logged in: ${session.user.id}`);
+    return { ...tokens, user: session.user };
   }
 
-  /** Rotates the refresh token: the old one becomes invalid after use. */
+  /** Only the refresh token of the current session is accepted (logout clears it). */
   async refresh(refreshToken: string): Promise<TokensDto> {
-    let payload: JwtPayload;
-    try {
-      payload = await this.jwt.verifyAsync<JwtPayload>(refreshToken, {
-        secret: this.config.getOrThrow<string>('JWT_REFRESH_SECRET'),
-      });
-    } catch {
-      throw new UnauthorizedException('Invalid or expired refresh token');
-    }
+    const holder = await this.usersService.findByRefreshTokenHash(hashToken(refreshToken));
+    if (!holder) throw new UnauthorizedException('Refresh token has been revoked');
 
-    const user = await this.usersService.findById(payload.sub);
-    const oldHash = hashToken(refreshToken);
-    if (!user?.refreshTokenHash || user.refreshTokenHash !== oldHash) {
-      throw new UnauthorizedException('Refresh token has been revoked');
+    const tokens = await this.cognito.refresh(refreshToken);
+    const { sub, authTime } = await this.verifier.verify(tokens.accessToken);
+    if (sub !== holder.cognitoSub) throw new UnauthorizedException('Invalid refresh token');
+    if (isSessionRevoked(holder, authTime)) {
+      throw new UnauthorizedException('Token has been revoked');
     }
-
-    const tokens = await this.signTokens(user);
-    // Compare-and-set, so two parallel refreshes with the same token cannot both succeed.
-    const rotated = await this.usersService.rotateRefreshTokenHash(
-      user.id,
-      oldHash,
-      hashToken(tokens.refreshToken),
-    );
-    if (!rotated) throw new UnauthorizedException('Refresh token has been revoked');
     return tokens;
   }
 
@@ -93,33 +110,13 @@ export class AuthService {
     this.logger.log(`User logged out: ${userId}`);
   }
 
-  /** Signs a new pair and stores the refresh token hash (login / register). */
-  private async issueTokens(user: User): Promise<TokensDto> {
-    const tokens = await this.signTokens(user);
-    await this.usersService.setRefreshTokenHash(user.id, hashToken(tokens.refreshToken));
-    return tokens;
-  }
-
-  private async signTokens(user: User): Promise<TokensDto> {
-    const payload: JwtPayload = {
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-      ver: user.tokenVersion,
-    };
-    const [accessToken, refreshToken] = await Promise.all([
-      this.jwt.signAsync(payload, {
-        secret: this.config.getOrThrow<string>('JWT_ACCESS_SECRET'),
-        expiresIn: this.config.getOrThrow('JWT_ACCESS_TTL'),
-      }),
-      this.jwt.signAsync(
-        { sub: user.id, jti: randomUUID() },
-        {
-          secret: this.config.getOrThrow<string>('JWT_REFRESH_SECRET'),
-          expiresIn: this.config.getOrThrow('JWT_REFRESH_TTL'),
-        },
-      ),
-    ]);
-    return { accessToken, refreshToken };
+  /** Finds the user of fresh tokens and tells whether the session is already revoked. */
+  private async checkSession(tokens: CognitoTokens): Promise<{ user: User; revoked: boolean }> {
+    const { sub, authTime } = await this.verifier.verify(tokens.accessToken);
+    const user = await this.usersService.findByCognitoSub(sub);
+    // A Cognito account without an active users row (e.g. deleted): same answer as wrong
+    // credentials, so the response does not reveal which accounts exist.
+    if (!user) throw new UnauthorizedException('Invalid email or password');
+    return { user, revoked: isSessionRevoked(user, authTime) };
   }
 }

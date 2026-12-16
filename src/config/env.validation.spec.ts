@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parse } from 'dotenv';
 import { describe, expect, it } from 'vitest';
 import { envValidationSchema } from './env.validation';
 
@@ -6,43 +9,70 @@ const base = {
   DB_USER: 'pizza',
   DB_PASSWORD: 'pizza',
   DB_NAME: 'pizza',
-  JWT_ACCESS_SECRET: 'a-long-random-access-secret-1',
-  JWT_REFRESH_SECRET: 'a-long-random-refresh-secret-2',
   MAIL_HOST: 'localhost',
   MAIL_FROM: 'Pizza <no-reply@pizza.local>',
   ADMIN_ALERT_EMAIL: 'alerts@pizza.local',
   ADMIN_EMAIL: 'admin@pizza.local',
   ADMIN_PASSWORD: 'S0me-Strong-Pass',
+  AWS_REGION: 'eu-central-1',
+  AWS_S3_MEDIA_BUCKET: 'pizza-media',
+  AWS_S3_PUBLIC_URL: 'https://pizza-media.s3.eu-central-1.amazonaws.com',
+  AWS_COGNITO_USER_POOL_ID: 'eu-central-1_AbCdEf123',
+  AWS_COGNITO_CLIENT_ID: 'abcdefghijklmnop',
 };
 
 const validate = (env: Record<string, string>) => envValidationSchema.validate(env).error;
 
 describe('envValidationSchema', () => {
-  it('accepts a production config with real secrets', () => {
+  it('accepts a production config for real AWS (no emulator endpoints)', () => {
     expect(validate({ ...base, NODE_ENV: 'production' })).toBeUndefined();
+  });
+
+  it('accepts the local AWS settings from .env.example', () => {
+    const example = parse(readFileSync(join(__dirname, '..', '..', '.env.example')));
+    // Nest's ConfigModule (and the seed) validate with allowUnknown, as here.
+    const { error } = envValidationSchema.validate(example, { allowUnknown: true });
+    expect(error).toBeUndefined();
+  });
+
+  it.each([
+    'AWS_REGION',
+    'AWS_S3_MEDIA_BUCKET',
+    'AWS_S3_PUBLIC_URL',
+    'AWS_COGNITO_USER_POOL_ID',
+    'AWS_COGNITO_CLIENT_ID',
+  ])('requires %s', (key) => {
+    const env: Record<string, string> = { ...base };
+    delete env[key];
+    expect(validate(env)?.message).toContain(key);
+  });
+
+  it('allows empty AWS_S3_ENDPOINT, AWS_COGNITO_ENDPOINT and AWS_COGNITO_ISSUER (real AWS)', () => {
+    expect(
+      validate({ ...base, AWS_S3_ENDPOINT: '', AWS_COGNITO_ENDPOINT: '', AWS_COGNITO_ISSUER: '' }),
+    ).toBeUndefined();
+  });
+
+  it('defaults AWS_S3_FORCE_PATH_STYLE to false', () => {
+    expect(envValidationSchema.validate(base).value.AWS_S3_FORCE_PATH_STYLE).toBe(false);
+  });
+
+  it('no longer requires JWT_* or UPLOAD_DIR', () => {
+    const { value } = envValidationSchema.validate(base);
+    expect(value).not.toHaveProperty('JWT_ACCESS_TTL');
+    expect(value).not.toHaveProperty('UPLOAD_DIR');
   });
 
   it.each(['', '1', 'true', 'loopback, 10.0.0.0/8'])('accepts TRUST_PROXY=%j', (value) => {
     expect(validate({ ...base, TRUST_PROXY: value })).toBeUndefined();
   });
 
-  it('accepts the .env.example placeholders outside production', () => {
-    expect(
-      validate({
-        ...base,
-        NODE_ENV: 'development',
-        JWT_ACCESS_SECRET: 'change-me-access-secret',
-        ADMIN_PASSWORD: 'Admin123!',
-      }),
-    ).toBeUndefined();
+  it('accepts the .env.example admin password outside production', () => {
+    expect(validate({ ...base, ADMIN_PASSWORD: 'Admin123!' })).toBeUndefined();
   });
 
-  it.each([
-    ['JWT_ACCESS_SECRET', 'change-me-access-secret'],
-    ['JWT_REFRESH_SECRET', 'change-me-refresh-secret'],
-    ['ADMIN_PASSWORD', 'Admin123!'],
-  ])('rejects the placeholder %s in production', (key, value) => {
-    const error = validate({ ...base, NODE_ENV: 'production', [key]: value });
-    expect(error?.message).toContain(key);
+  it('rejects the .env.example admin password in production', () => {
+    const error = validate({ ...base, NODE_ENV: 'production', ADMIN_PASSWORD: 'Admin123!' });
+    expect(error?.message).toContain('ADMIN_PASSWORD');
   });
 });

@@ -1,6 +1,10 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
-import * as bcrypt from 'bcryptjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  BadRequestException,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CartItem } from '../cart/entities/cart-item.entity';
 import { User } from './entities/user.entity';
 import { UsersService } from './users.service';
 
@@ -11,79 +15,125 @@ describe('UsersService', () => {
     update: ReturnType<typeof vi.fn>;
   };
   let ordersService: { findAll: ReturnType<typeof vi.fn> };
+  let cognito: Record<'checkPassword' | 'setPassword' | 'deleteUser', ReturnType<typeof vi.fn>>;
+  let manager: Record<'delete' | 'update' | 'softDelete', ReturnType<typeof vi.fn>>;
+  let notifications: { notify: ReturnType<typeof vi.fn> };
   let service: UsersService;
   let user: User;
 
   beforeEach(() => {
-    user = {
-      id: 'u1',
-      passwordHash: bcrypt.hashSync('OldPassw0rd!', 4),
-      refreshTokenHash: 'hash',
-      tokenVersion: 1,
-    } as User;
+    user = { id: 'u1', email: 'john@example.com', refreshTokenHash: 'hash' } as User;
     repo = {
       findOne: vi.fn().mockResolvedValue(user),
       save: vi.fn(async (u) => u),
       update: vi.fn(),
     };
     ordersService = { findAll: vi.fn().mockResolvedValue({ items: [], total: 0 }) };
+    cognito = {
+      checkPassword: vi.fn().mockResolvedValue(true),
+      setPassword: vi.fn(),
+      deleteUser: vi.fn(),
+    };
+    manager = { delete: vi.fn(), update: vi.fn(), softDelete: vi.fn() };
+    notifications = { notify: vi.fn() };
+    const dataSource = { transaction: vi.fn((cb: (m: unknown) => unknown) => cb(manager)) };
     service = new UsersService(
       repo as never,
-      {} as never,
-      { notify: vi.fn() } as never,
+      dataSource as never,
+      notifications as never,
       ordersService as never,
+      cognito as never,
     );
   });
 
   describe('changePassword', () => {
+    const dto = { currentPassword: 'OldPassw0rd!', newPassword: 'NewPassw0rd!' };
+
     it('rejects a wrong current password with 400 (not 401, which means "session expired")', async () => {
-      await expect(
-        service.changePassword('u1', { currentPassword: 'wrong', newPassword: 'NewPassw0rd!' }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-      expect(repo.update).not.toHaveBeenCalled();
+      cognito.checkPassword.mockResolvedValue(false);
+      await expect(service.changePassword('u1', dto)).rejects.toThrow(
+        new BadRequestException('Current password is incorrect'),
+      );
+      expect(cognito.setPassword).not.toHaveBeenCalled();
     });
 
-    // The version is incremented in SQL, not written as an absolute value read earlier:
-    // a concurrent logout/login cannot make the bump get lost.
-    it('stores the new hash and atomically revokes all sessions', async () => {
-      await service.changePassword('u1', {
-        currentPassword: 'OldPassw0rd!',
-        newPassword: 'NewPassw0rd!',
-      });
+    it('rejects a new password equal to the current one with 400', async () => {
+      await expect(
+        service.changePassword('u1', { currentPassword: 'Same1234', newPassword: 'Same1234' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(cognito.setPassword).not.toHaveBeenCalled();
+    });
 
-      expect(repo.save).not.toHaveBeenCalled();
-      const [where, changes] = repo.update.mock.calls[0];
-      expect(where).toEqual({ id: 'u1' });
-      expect(await bcrypt.compare('NewPassw0rd!', changes.passwordHash)).toBe(true);
-      expect(changes.refreshTokenHash).toBeNull();
-      expect(changes.tokenVersion()).toBe('"token_version" + 1');
+    it('sets the new password in Cognito and revokes every session', async () => {
+      await service.changePassword('u1', dto);
+
+      expect(cognito.checkPassword).toHaveBeenCalledWith('john@example.com', 'OldPassw0rd!');
+      expect(cognito.setPassword).toHaveBeenCalledWith('john@example.com', 'NewPassw0rd!');
+      expect(repo.update).toHaveBeenCalledWith(
+        { id: 'u1' },
+        { refreshTokenHash: null, sessionsRevokedAt: expect.any(Date) },
+      );
     });
   });
 
-  describe('rotateRefreshTokenHash', () => {
-    it('swaps the hash only if the old one is still stored (compare-and-set)', async () => {
-      repo.update.mockResolvedValue({ affected: 1 });
-      await expect(service.rotateRefreshTokenHash('u1', 'old', 'new')).resolves.toBe(true);
-      expect(repo.update).toHaveBeenCalledWith(
-        { id: 'u1', refreshTokenHash: 'old' },
-        { refreshTokenHash: 'new' },
+  describe('remove', () => {
+    it('clears the cart, soft-deletes the user and deletes the Cognito user, then notifies', async () => {
+      await service.remove('u1');
+
+      expect(manager.delete).toHaveBeenCalledWith(CartItem, { userId: 'u1' });
+      expect(manager.softDelete).toHaveBeenCalledWith(User, { id: 'u1' });
+      expect(cognito.deleteUser).toHaveBeenCalledWith('john@example.com');
+      // Cognito last: everything before it can still roll back.
+      expect(cognito.deleteUser.mock.invocationCallOrder[0]).toBeGreaterThan(
+        manager.softDelete.mock.invocationCallOrder[0],
       );
+      expect(notifications.notify).toHaveBeenCalledWith({
+        type: 'user.deleted',
+        to: 'john@example.com',
+        firstName: undefined,
+      });
     });
 
-    it('reports failure when a concurrent refresh already rotated it', async () => {
-      repo.update.mockResolvedValue({ affected: 0 });
-      await expect(service.rotateRefreshTokenHash('u1', 'old', 'new')).resolves.toBe(false);
+    it('rolls back (500) and sends no email when Cognito cannot delete the user', async () => {
+      cognito.deleteUser.mockRejectedValue(new Error('ServiceUnavailable'));
+
+      await expect(service.remove('u1')).rejects.toThrow(
+        new InternalServerErrorException(
+          'Account could not be deleted; all changes have been rolled back',
+        ),
+      );
+      expect(notifications.notify).not.toHaveBeenCalled();
     });
   });
 
   describe('revokeSessions', () => {
-    it('clears the refresh token and bumps the token version', async () => {
+    afterEach(() => vi.useRealTimers());
+
+    // One UPDATE: the refresh token stops working and every access token issued so far
+    // (auth_time up to now) is rejected by the auth guard.
+    it('clears the refresh token and sets sessions_revoked_at to now', async () => {
+      vi.useFakeTimers({ now: new Date('2026-12-16T10:00:00.500Z') });
       await service.revokeSessions('u1');
       expect(repo.update).toHaveBeenCalledWith(
         { id: 'u1' },
-        { refreshTokenHash: null, tokenVersion: expect.any(Function) },
+        { refreshTokenHash: null, sessionsRevokedAt: new Date('2026-12-16T10:00:00.500Z') },
       );
     });
+  });
+
+  it('findByCognitoSub looks the user up by the Cognito sub', async () => {
+    await expect(service.findByCognitoSub('sub-1')).resolves.toBe(user);
+    expect(repo.findOne).toHaveBeenCalledWith({ where: { cognitoSub: 'sub-1' } });
+  });
+
+  it('findByRefreshTokenHash finds the session holder of a refresh token', async () => {
+    await expect(service.findByRefreshTokenHash('abc')).resolves.toBe(user);
+    expect(repo.findOne).toHaveBeenCalledWith({ where: { refreshTokenHash: 'abc' } });
+  });
+
+  it('setCognitoSub links the user to its Cognito account', async () => {
+    await service.setCognitoSub('u1', 'sub-1');
+    expect(repo.update).toHaveBeenCalledWith({ id: 'u1' }, { cognitoSub: 'sub-1' });
   });
 
   describe('findOrders', () => {

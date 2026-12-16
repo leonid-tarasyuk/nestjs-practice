@@ -11,6 +11,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { decimalTransformer } from '../../../common/transformers/decimal.transformer';
+import { publicUrl } from '../../storage/public-url';
 import { Ingredient } from './ingredient.entity';
 
 @Entity('pizzas')
@@ -31,7 +32,7 @@ export class Pizza {
   @Column({ type: 'numeric', precision: 10, scale: 2, transformer: decimalTransformer })
   price: number;
 
-  /** Path of the image file relative to the upload directory. */
+  /** S3 object key of the image. */
   @ApiPropertyOptional({ type: String, nullable: true, example: 'pizzas/5f1c....webp' })
   @Column({ name: 'image_path', type: 'varchar', nullable: true })
   imagePath: string | null;
@@ -58,9 +59,14 @@ export class Pizza {
   @DeleteDateColumn({ name: 'deleted_at', type: 'timestamptz' })
   deletedAt: Date | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true, example: '/uploads/pizzas/5f1c....webp' })
+  /** Public URL of the image (AWS_S3_PUBLIC_URL + key). */
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: 'http://localhost:5000/pizza-media/pizzas/5f1c....webp',
+  })
   @Expose()
   get imageUrl(): string | null {
-    return this.imagePath ? `/uploads/${this.imagePath}` : null;
+    return this.imagePath ? publicUrl(this.imagePath) : null;
   }
 }

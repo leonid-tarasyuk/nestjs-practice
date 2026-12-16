@@ -1,11 +1,9 @@
 import { ClassSerializerInterceptor, Module, ValidationPipe } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
-import { ServeStaticModule } from '@nestjs/serve-static';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { LoggerModule } from 'nestjs-pino';
-import { resolve } from 'node:path';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
@@ -14,6 +12,7 @@ import { envValidationSchema } from './config/env.validation';
 import { buildDataSourceOptions } from './database/data-source';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { CognitoModule } from './modules/cognito/cognito.module';
 import { CartModule } from './modules/cart/cart.module';
 import { HealthModule } from './modules/health/health.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -55,18 +54,9 @@ import { UsersModule } from './modules/users/users.module';
         autoLoadEntities: true,
       }),
     }),
-    ServeStaticModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => [
-        {
-          rootPath: resolve(config.getOrThrow<string>('UPLOAD_DIR')),
-          serveRoot: '/uploads',
-          serveStaticOptions: { index: false, fallthrough: false },
-        },
-      ],
-    }),
     NotificationsModule,
     StorageModule,
+    CognitoModule,
     AuthModule,
     UsersModule,
     PizzasModule,
