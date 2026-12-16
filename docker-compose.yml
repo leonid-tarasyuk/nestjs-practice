@@ -24,6 +24,44 @@ services:
       - '127.0.0.1:8025:8025' # web UI
       - '127.0.0.1:1025:1025' # SMTP
 
+  # Message broker for notification events (API -> notification-service).
+  rabbitmq:
+    image: rabbitmq:4.4.2-management
+    restart: unless-stopped
+    # A fixed hostname keeps the node name, so the data in the volume is found again.
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-pizza}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-pizza}
+    ports:
+      - '127.0.0.1:5672:5672' # AMQP
+      - '127.0.0.1:15672:15672' # management UI
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 10s
+      timeout: 10s
+      start_period: 20s
+      retries: 6
+
+  # Consumes notification events from RabbitMQ and sends the emails (Mailpit locally).
+  notification-service:
+    build: ./notification-service
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pizza}:${RABBITMQ_PASSWORD:-pizza}@rabbitmq:5672
+      MAIL_HOST: mailpit
+      MAIL_PORT: 1025
+      MAIL_FROM: ${MAIL_FROM:-Pizza Delivery <no-reply@pizza.local>}
+      ADMIN_ALERT_EMAIL: ${ADMIN_ALERT_EMAIL:-alerts@pizza.local}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
   # Local S3 (in-memory: uploaded images are lost when the container restarts).
   moto:
     image: motoserver/moto:latest
@@ -69,8 +107,7 @@ services:
       NODE_ENV: production
       DB_HOST: postgres
       DB_PORT: 5432
-      MAIL_HOST: mailpit
-      MAIL_PORT: 1025
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-pizza}:${RABBITMQ_PASSWORD:-pizza}@rabbitmq:5672
       # The compose stack always uses the local emulators, whatever .env says about AWS.
       AWS_REGION: ${AWS_REGION:-eu-central-1}
       AWS_ACCESS_KEY_ID: test
@@ -96,7 +133,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      mailpit:
+      # Started, not healthy: the API runs (and drops notification events) without RabbitMQ.
+      rabbitmq:
         condition: service_started
       aws-init:
         condition: service_completed_successfully
@@ -106,3 +144,4 @@ services:
 volumes:
   pgdata:
   cognito-data:
+  rabbitmq-data:

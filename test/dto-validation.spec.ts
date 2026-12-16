@@ -10,6 +10,7 @@ import { UpdateCartItemDto } from '../src/modules/cart/dto/update-cart-item.dto'
 import { CreateOrderDto } from '../src/modules/orders/dto/create-order.dto';
 import { OrdersQueryDto } from '../src/modules/orders/dto/orders-query.dto';
 import { CreatePizzaDto } from '../src/modules/pizzas/dto/create-pizza.dto';
+import { TopPizzaQueryDto } from '../src/modules/analytics/dto/top-pizza-query.dto';
 
 async function errorFields(cls: new () => object, body: object): Promise<string[]> {
   const errors = await validate(plainToInstance(cls, body), {
@@ -144,4 +145,18 @@ describe('RefreshTokenDto', () => {
   it.each(['', 'x'.repeat(8193)])('rejects an empty or oversized token', async (refreshToken) => {
     expect(await errorFields(RefreshTokenDto, { refreshToken })).toEqual(['refreshToken']);
   });
+});
+
+describe('TopPizzaQueryDto', () => {
+  it.each(['2026-12', '1970-01', '9999-12'])('accepts month=%s', async (month) => {
+    expect(await errorFields(TopPizzaQueryDto, { month })).toEqual([]);
+  });
+
+  // Date.UTC reads years 0-99 as 1900-1999: "0099-05" would silently report May 1999.
+  it.each(['0099-05', '0000-01', '1969-12', '2026-13', '2026-1'])(
+    'rejects month=%s',
+    async (month) => {
+      expect(await errorFields(TopPizzaQueryDto, { month })).toEqual(['month']);
+    },
+  );
 });

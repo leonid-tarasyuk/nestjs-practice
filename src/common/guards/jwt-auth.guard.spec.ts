@@ -1,3 +1,5 @@
+import { ServiceUnavailableException } from '@nestjs/common';
+import { TokenVerificationUnavailableError } from '../../modules/cognito/cognito-token-verifier';
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { ThrottlerException } from '@nestjs/throttler';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -129,6 +131,16 @@ describe('JwtAuthGuard', () => {
     const dbDown = new Error('connection terminated');
     usersService.findByCognitoSub.mockRejectedValue(dbDown);
     await expect(guard.canActivate(context())).rejects.toBe(dbDown);
+    expect(storage.increment).not.toHaveBeenCalled();
+  });
+
+  // Not the client's fault: no 401 (clients would drop the session), no count toward the
+  // invalid-token limit, and a 5xx so the critical-error alert goes out.
+  it('503 when token verification is unavailable, without counting the request', async () => {
+    verifier.verify.mockRejectedValue(
+      new TokenVerificationUnavailableError(new Error('JWKS down')),
+    );
+    await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(storage.increment).not.toHaveBeenCalled();
   });
 });

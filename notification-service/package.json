@@ -1,0 +1,44 @@
+{
+  "name": "pizza-notification-service",
+  "version": "1.0.0",
+  "description": "Pizza delivery notification microservice: consumes RabbitMQ events and sends emails",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "start:dev": "node --watch -r ts-node/register src/main.ts",
+    "lint": "eslint \"{src,test}/**/*.ts\"",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "test": "vitest run",
+    "dlq:replay": "node dist/tools/replay-dead-letters.main.js",
+    "dlq:replay:dev": "node -r ts-node/register src/tools/replay-dead-letters.main.ts"
+  },
+  "dependencies": {
+    "@nestjs/common": "^12.7.1",
+    "@nestjs/config": "^12.1.1",
+    "@nestjs/core": "^12.7.1",
+    "@nestjs/microservices": "^12.7.1",
+    "amqp-connection-manager": "^5.0.1",
+    "amqplib": "^2.4.4",
+    "joi": "^18.3.2",
+    "nodemailer": "^10.6.7",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@swc/core": "^1.16.31",
+    "@types/amqplib": "^0.10.8",
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "prettier": "^3.10.3",
+    "ts-node": "^10.9.2",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "unplugin-swc": "^2.0.0",
+    "vitest": "^5.1.2"
+  }
+}

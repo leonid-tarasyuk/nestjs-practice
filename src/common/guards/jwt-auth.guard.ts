@@ -3,12 +3,16 @@ import {
   ExecutionContext,
   Inject,
   Injectable,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { getStorageToken, ThrottlerException, type ThrottlerStorage } from '@nestjs/throttler';
 import { isSessionRevoked } from '../../modules/auth/session-revocation';
-import { CognitoTokenVerifier } from '../../modules/cognito/cognito-token-verifier';
+import {
+  CognitoTokenVerifier,
+  TokenVerificationUnavailableError,
+} from '../../modules/cognito/cognito-token-verifier';
 import { UsersService } from '../../modules/users/users.service';
 import { AuthUser } from '../decorators/current-user.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
@@ -68,7 +72,11 @@ export class JwtAuthGuard implements CanActivate {
     let claims: { sub: string; authTime: number };
     try {
       claims = await this.verifier.verify(token);
-    } catch {
+    } catch (err) {
+      // JWKS or network outage: 503 (and a critical alert), not a 401 that ends the session.
+      if (err instanceof TokenVerificationUnavailableError) {
+        throw new ServiceUnavailableException('Token verification is temporarily unavailable');
+      }
       throw new UnauthorizedException('Invalid or expired token');
     }
 

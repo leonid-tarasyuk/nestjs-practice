@@ -9,9 +9,7 @@ const base = {
   DB_USER: 'pizza',
   DB_PASSWORD: 'pizza',
   DB_NAME: 'pizza',
-  MAIL_HOST: 'localhost',
-  MAIL_FROM: 'Pizza <no-reply@pizza.local>',
-  ADMIN_ALERT_EMAIL: 'alerts@pizza.local',
+  RABBITMQ_URL: 'amqp://pizza:pizza@rabbitmq:5672',
   ADMIN_EMAIL: 'admin@pizza.local',
   ADMIN_PASSWORD: 'S0me-Strong-Pass',
   AWS_REGION: 'eu-central-1',
@@ -55,6 +53,19 @@ describe('envValidationSchema', () => {
 
   it('defaults AWS_S3_FORCE_PATH_STYLE to false', () => {
     expect(envValidationSchema.validate(base).value.AWS_S3_FORCE_PATH_STYLE).toBe(false);
+  });
+
+  it('requires RABBITMQ_URL, an amqp or amqps URL', () => {
+    const { RABBITMQ_URL, ...rest } = base;
+    expect(RABBITMQ_URL).toBeDefined();
+    expect(validate(rest)?.message).toContain('RABBITMQ_URL');
+    expect(validate({ ...base, RABBITMQ_URL: 'http://rabbitmq:5672' })).toBeDefined();
+    expect(validate({ ...base, RABBITMQ_URL: 'amqps://u:p@mq.example.com:5671' })).toBeUndefined();
+  });
+
+  // Emails are sent by notification-service now.
+  it('no longer requires MAIL_* or ADMIN_ALERT_EMAIL', () => {
+    expect(validate(base)).toBeUndefined();
   });
 
   it('no longer requires JWT_* or UPLOAD_DIR', () => {

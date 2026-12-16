@@ -62,6 +62,18 @@ describe('AllExceptionsFilter', () => {
     );
   });
 
+  // E.g. the AWS SDK raises an AggregateError with an empty message when S3 is unreachable; the
+  // notification contract requires a non-empty message.
+  it.each([
+    [new AggregateError([], ''), 'AggregateError'],
+    ['', 'Error'],
+  ])('alerts with a non-empty message for %o', (exception, expected) => {
+    filter.catch(exception, host);
+    expect(notifications.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'system.critical-error', message: expected }),
+    );
+  });
+
   describe('5xx logging and alerts', () => {
     let errorLog: ReturnType<typeof vi.spyOn>;
 

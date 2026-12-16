@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CognitoJwtVerifier, JwtVerifier } from 'aws-jwt-verify';
+import { FetchError, JwksNotAvailableInCacheError } from 'aws-jwt-verify/error';
 import type { Jwks } from 'aws-jwt-verify/jwk';
 
 export interface VerifiedAccessToken {
@@ -16,7 +17,9 @@ interface AccessTokenVerifier {
 
 /**
  * Verifies Cognito access tokens: signature (JWKS, cached), issuer, expiry, token_use=access
- * and the app client id. Any failure throws; the auth guard turns it into a 401.
+ * and the app client id. A token that fails the checks throws the library's error (the guard
+ * answers 401); a JWKS or network outage throws TokenVerificationUnavailableError (the guard
+ * answers 503).
  *
  * Real Cognito: CognitoJwtVerifier with its built-in issuer and JWKS URL.
  * Emulator (AWS_COGNITO_ENDPOINT set): a generic verifier on the emulator's JWKS, with the
@@ -24,6 +27,19 @@ interface AccessTokenVerifier {
  * library fetches JWKS over https only, so the emulator's http JWKS is loaded here once and
  * handed to the verifier (cognito-local signs with one fixed key).
  */
+/** The token could not be checked (JWKS or network unavailable): not the client's fault. */
+export class TokenVerificationUnavailableError extends Error {
+  constructor(readonly cause: unknown) {
+    super(
+      `Token verification unavailable: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+    this.name = 'TokenVerificationUnavailableError';
+  }
+}
+
+const isOutage = (err: unknown) =>
+  err instanceof FetchError || err instanceof JwksNotAvailableInCacheError;
+
 @Injectable()
 export class CognitoTokenVerifier {
   private readonly verifier: AccessTokenVerifier;
@@ -58,8 +74,17 @@ export class CognitoTokenVerifier {
   }
 
   async verify(token: string): Promise<VerifiedAccessToken> {
-    if (this.emulatorJwksUri) await this.loadEmulatorJwks(this.emulatorJwksUri);
-    const payload = await this.verifier.verify(token);
+    if (this.emulatorJwksUri) {
+      await this.loadEmulatorJwks(this.emulatorJwksUri).catch((err: unknown) => {
+        throw new TokenVerificationUnavailableError(err);
+      });
+    }
+    let payload: Awaited<ReturnType<AccessTokenVerifier['verify']>>;
+    try {
+      payload = await this.verifier.verify(token);
+    } catch (err) {
+      throw isOutage(err) ? new TokenVerificationUnavailableError(err) : err;
+    }
     if (typeof payload.sub !== 'string' || typeof payload.auth_time !== 'number') {
       throw new Error('Access token without sub or auth_time');
     }

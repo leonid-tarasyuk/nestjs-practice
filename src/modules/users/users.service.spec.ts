@@ -74,6 +74,20 @@ describe('UsersService', () => {
         { refreshTokenHash: null, sessionsRevokedAt: expect.any(Date) },
       );
     });
+    // The new password must never coexist with valid old tokens: if the DB update failed after
+    // the password change, a stolen token would outlive it. Revoking first is safe either way.
+    it('revokes the sessions before changing the password', async () => {
+      await service.changePassword('u1', dto);
+      expect(repo.update.mock.invocationCallOrder[0]).toBeLessThan(
+        cognito.setPassword.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('leaves the password unchanged when revoking the sessions fails', async () => {
+      repo.update.mockRejectedValue(new Error('DB down'));
+      await expect(service.changePassword('u1', dto)).rejects.toThrow('DB down');
+      expect(cognito.setPassword).not.toHaveBeenCalled();
+    });
   });
 
   describe('remove', () => {

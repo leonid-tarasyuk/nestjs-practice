@@ -16,7 +16,8 @@ vi.mock('aws-jwt-verify', () => ({
   JwtVerifier: { create: jwtCreate },
 }));
 
-import { CognitoTokenVerifier } from './cognito-token-verifier';
+import { FetchError, JwksNotAvailableInCacheError, JwtExpiredError } from 'aws-jwt-verify/error';
+import { CognitoTokenVerifier, TokenVerificationUnavailableError } from './cognito-token-verifier';
 
 const settings: Record<string, string> = {
   AWS_REGION: 'eu-central-1',
@@ -143,5 +144,30 @@ describe('CognitoTokenVerifier', () => {
   it('propagates verification errors', async () => {
     verify.mockRejectedValue(new Error('Token expired'));
     await expect(new CognitoTokenVerifier(config()).verify('jwt')).rejects.toThrow('Token expired');
+  });
+
+  // A JWKS or network outage is not the client's fault: the guard answers 5xx for it.
+  it.each([
+    ['FetchError', new FetchError('https://cognito/jwks.json', 'ECONNREFUSED')],
+    ['JwksNotAvailableInCacheError', new JwksNotAvailableInCacheError('not cached')],
+  ])('reports %s as verification unavailable', async (_name, err) => {
+    verify.mockRejectedValue(err);
+    await expect(new CognitoTokenVerifier(config()).verify('jwt')).rejects.toBeInstanceOf(
+      TokenVerificationUnavailableError,
+    );
+  });
+
+  it('reports a failed emulator JWKS load as verification unavailable', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+    const verifier = new CognitoTokenVerifier(
+      config({ AWS_COGNITO_ENDPOINT: 'http://localhost:9229', AWS_COGNITO_USER_POOL_ID: 'p' }),
+    );
+    await expect(verifier.verify('jwt')).rejects.toBeInstanceOf(TokenVerificationUnavailableError);
+  });
+
+  it('keeps token errors as they are', async () => {
+    const expired = new JwtExpiredError('Token expired', 1, 2);
+    verify.mockRejectedValue(expired);
+    await expect(new CognitoTokenVerifier(config()).verify('jwt')).rejects.toBe(expired);
   });
 });

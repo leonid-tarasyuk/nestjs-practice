@@ -4,21 +4,22 @@ Context and rules for Claude when working on this repository.
 
 ## Project
 
-A backend for a pizza delivery service, built as an internship task. Authentication runs on **AWS Cognito** and pizza images on **AWS S3** (locally: `cognito-local` and moto in docker compose). RabbitMQ is **out of scope**. The design decisions are recorded in `README.md` ("Design notes"); keep them up to date when a decision changes.
+A backend for a pizza delivery service, built as an internship task. Authentication runs on **AWS Cognito** and pizza images on **AWS S3** (locally: `cognito-local` and moto in docker compose). Emails are sent by a separate microservice, `notification-service/`, which consumes events the API publishes to **RabbitMQ**. The design decisions are recorded in `README.md` ("Design notes"); keep them up to date when a decision changes.
 
-**Stack:** NestJS 12, TypeScript 6 (strict, `module: nodenext`), PostgreSQL 16, TypeORM 1.x, AWS SDK v3 (`client-cognito-identity-provider`, `client-s3`), aws-jwt-verify, class-validator, nestjs-pino, nodemailer, Vitest + unplugin-swc, Docker Compose (postgres, mailpit, moto, cognito-local, aws-init, app).
+**Stack:** NestJS 12, TypeScript 6 (strict, `module: nodenext`), PostgreSQL 16, TypeORM 1.x, AWS SDK v3 (`client-cognito-identity-provider`, `client-s3`), aws-jwt-verify, class-validator, nestjs-pino, `@nestjs/microservices` (RabbitMQ), Vitest + unplugin-swc, Docker Compose (postgres, mailpit, moto, cognito-local, aws-init, rabbitmq, notification-service, app). `notification-service/` adds nodemailer.
 
 ## Commands
 
 ```bash
-npm run start:dev           # dev server with watch (needs: docker compose up -d postgres mailpit moto cognito-local aws-init)
+npm run start:dev           # dev server with watch (needs: docker compose up -d postgres mailpit moto cognito-local aws-init rabbitmq notification-service)
 npm test                    # Vitest unit tests
 npm run lint                # ESLint
 npm run build               # compile to dist/
 npm run migration:generate -- src/database/migrations/<Name>   # after changing entities
 npm run migration:run       # apply migrations
 npm run seed                # create the admin (Cognito + DB) from ADMIN_EMAIL / ADMIN_PASSWORD
-docker compose up --build   # full stack: API :3000, Swagger :3000/docs, Mailpit :8025, moto :5000, cognito-local :9229
+docker compose up --build   # full stack: API :3000, Swagger :3000/docs, Mailpit :8025, moto :5000, cognito-local :9229, RabbitMQ UI :15672
+cd notification-service && npm test   # the microservice has its own package: npm install / test / lint / build / start:dev there; npm run dlq:replay moves dead letters back
 ```
 
 ## Architecture rules
@@ -38,9 +39,9 @@ This is a modular monolith in `src/modules/<feature>`. Each module is layered **
 - Extension points:
   - `StorageService` (abstract) is bound to `S3StorageService`.
   - All Cognito calls go through `CognitoService` (global `CognitoModule`); business code never uses the AWS SDK directly. Local vs AWS differs only by env (`AWS_*_ENDPOINT`), never by code branches.
-  - `NotificationService` dispatches to every `NotificationChannel` registered under `NOTIFICATION_CHANNELS`.
+  - Notifications: the API's `NotificationService.notify(event)` only publishes to RabbitMQ (fire-and-forget, never blocks a request). Rendering, alert throttling and the `NotificationChannel`s (registered under `NOTIFICATION_CHANNELS`) live in `notification-service/`. The event contract `notification-events.ts` exists in both packages and must stay identical (a test checks it): change both together.
 
-  New backends (CloudFront, Slack, a broker) are added as new implementations. Business code does not change.
+  New backends (CloudFront, a Slack channel in notification-service) are added as new implementations. Business code does not change.
 
 ## Conventions
 

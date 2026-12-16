@@ -55,7 +55,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
       );
       this.notifications.notify({
         type: 'system.critical-error',
-        message: err.message,
+        // Some errors have an empty message (the AWS SDK's AggregateError when S3 is unreachable).
+        message: err.message || err.name,
         stack: err.stack,
         context: route,
       });

@@ -6,3 +6,4 @@ uploads
 .git
 docs
 *.log
+notification-service

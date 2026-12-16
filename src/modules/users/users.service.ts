@@ -127,7 +127,7 @@ export class UsersService {
     return saved;
   }
 
-  /** Changes the password in Cognito and logs the user out everywhere. */
+  /** Logs the user out everywhere and changes the password in Cognito. */
   async changePassword(id: string, dto: ChangePasswordDto): Promise<void> {
     const user = await this.getById(id);
     // 400, not 401: clients treat 401 as an expired session and log the user out.
@@ -138,8 +138,10 @@ export class UsersService {
       throw new BadRequestException('New password must differ from the current one');
     }
 
-    await this.cognito.setPassword(user.email, dto.newPassword);
+    // Sessions first: if the password change then fails, the user only has to log in again;
+    // the other order could leave old tokens valid next to the new password.
     await this.revokeSessions(id);
+    await this.cognito.setPassword(user.email, dto.newPassword);
     this.logger.log(`User ${id} changed password`);
   }
 

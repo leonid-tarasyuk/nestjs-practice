@@ -44,10 +44,10 @@ export const envValidationSchema = Joi.object({
    */
   AWS_COGNITO_ISSUER: optionalUrl,
 
-  MAIL_HOST: Joi.string().required(),
-  MAIL_PORT: Joi.number().default(1025),
-  MAIL_FROM: Joi.string().required(),
-  ADMIN_ALERT_EMAIL: Joi.string().email({ tlds: false }).required(),
+  /** RabbitMQ for notification events (emails are sent by notification-service). */
+  RABBITMQ_URL: Joi.string()
+    .uri({ scheme: ['amqp', 'amqps'] })
+    .required(),
 
   ADMIN_EMAIL: Joi.string().email({ tlds: false }).optional(),
   ADMIN_PASSWORD: Joi.string()
