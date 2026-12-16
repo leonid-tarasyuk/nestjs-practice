@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+uploads/*
+!uploads/.gitkeep
+.env
+*.log
+*.tsbuildinfo
+.superpowers/
