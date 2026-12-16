@@ -4,6 +4,7 @@ coverage
 uploads/*
 !uploads/.gitkeep
 .env
+.env.local
 *.log
 *.tsbuildinfo
 .superpowers/
